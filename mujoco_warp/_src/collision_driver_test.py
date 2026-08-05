@@ -688,6 +688,28 @@ class CollisionTest(parameterized.TestCase):
     self.assertEqual(m.nxn_geom_pair.numpy().shape[0], 3)
     np.testing.assert_equal(m.nxn_pairid.numpy()[:][:, 0], np.array([-2, -1, -1]))
 
+  @parameterized.parameters(list(BroadphaseType))
+  def test_dynamic_collision_group(self, broadphase):
+    """World-batched body groups are rejected before narrowphase."""
+    _, _, m, d = test_data.fixture(
+      xml="""
+      <mujoco>
+        <worldbody>
+          <body><freejoint/><geom type="sphere" size=".1"/></body>
+          <body><freejoint/><geom type="sphere" size=".1"/></body>
+        </worldbody>
+      </mujoco>
+      """
+    )
+    m.opt.broadphase = broadphase
+    m.callback.collision_group = wp.array([[-1, 0, 0]], dtype=int)
+    mjw.collision(m, d)
+    self.assertEqual(d.ncollision.numpy()[0], 0)
+
+    m.callback.collision_group = wp.array([[-1, 0, 1]], dtype=int)
+    mjw.collision(m, d)
+    self.assertGreater(d.ncollision.numpy()[0], 0)
+
   def test_plane_meshtet(self):
     # tetrahedron, separated in z by 0.1
     convex = Geom()

@@ -963,6 +963,7 @@ class Callback:
     act_gain: custom actuator gains, writes to ``Data.actuator_force``
     act_bias: custom actuator biases, writes to ``Data.actuator_force``
     sensor: custom sensors, writes to ``Data.sensordata``
+    collision_group: optional ``(nworld, nbody)`` groups skipped in broadphase
     contactfilter: custom contact filtering, writes to ``Data.contact``
   """
 
@@ -972,6 +973,7 @@ class Callback:
   act_gain: Callable | None = None
   act_bias: Callable | None = None
   sensor: Callable | None = None
+  collision_group: wp.array | None = None
   contactfilter: Callable | None = None
 
 
