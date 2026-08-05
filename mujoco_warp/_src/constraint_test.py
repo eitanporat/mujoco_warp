@@ -483,6 +483,66 @@ class ConstraintTest(parameterized.TestCase):
 
     _assert_efc_eq(mjm, m, d, mjd, mjd.nefc, "weld_coriolis", m.nv, tol=1e-3)
 
+  @parameterized.parameters(mujoco.mjtJacobian.mjJAC_DENSE, mujoco.mjtJacobian.mjJAC_SPARSE)
+  def test_world_batched_equality_endpoints(self, jacobian):
+    xml = """
+      <mujoco>
+        <worldbody>
+          <body name="a"><freejoint/><geom size=".1" contype="0" conaffinity="0"/></body>
+          <body name="b"><freejoint/><geom size=".1" contype="0" conaffinity="0"/></body>
+          <body name="c"><freejoint/><geom size=".1" contype="0" conaffinity="0"/></body>
+        </worldbody>
+        <equality><weld body1="a" body2="b"/></equality>
+      </mujoco>
+    """
+    mjm, _, m, d = test_data.fixture(xml=xml, nworld=2, overrides={"opt.jacobian": jacobian})
+    body = [mujoco.mj_name2id(mjm, mujoco.mjtObj.mjOBJ_BODY, name) for name in ("a", "b", "c")]
+    obj1 = np.tile(m.eq_obj1id.numpy(), (2, 1))
+    obj2 = np.tile(m.eq_obj2id.numpy(), (2, 1))
+    obj1[:, 0] = body[0]
+    obj2[:, 0] = body[1:]
+    m.eq_obj1id = wp.array(obj1, dtype=int)
+    m.eq_obj2id = wp.array(obj2, dtype=int)
+
+    mjw.make_constraint(m, d)
+    np.testing.assert_array_equal(d.nefc.numpy(), [6, 6])
+    if m.is_sparse:
+      J = np.zeros((2, 6, m.nv))
+      for w in range(2):
+        mujoco.mju_sparse2dense(
+          J[w],
+          d.efc.J.numpy()[w, 0],
+          d.efc.J_rownnz.numpy()[w, :6],
+          d.efc.J_rowadr.numpy()[w, :6],
+          d.efc.J_colind.numpy()[w, 0],
+        )
+    else:
+      J = d.efc.J.numpy()[:, :6, : m.nv]
+    dof = [int(mjm.body_dofadr[i]) for i in body]
+    self.assertGreater(np.linalg.norm(J[0, :, dof[1] : dof[1] + 6]), 0)
+    self.assertEqual(np.linalg.norm(J[0, :, dof[2] : dof[2] + 6]), 0)
+    self.assertEqual(np.linalg.norm(J[1, :, dof[1] : dof[1] + 6]), 0)
+    self.assertGreater(np.linalg.norm(J[1, :, dof[2] : dof[2] + 6]), 0)
+
+    mjw.island(m, d)
+    tree = m.body_treeid.numpy()[body]
+    labels = d.tree_island.numpy()
+    self.assertEqual(labels[0, tree[0]], labels[0, tree[1]])
+    self.assertNotEqual(labels[0, tree[0]], labels[0, tree[2]])
+    self.assertEqual(labels[1, tree[0]], labels[1, tree[2]])
+    self.assertNotEqual(labels[1, tree[0]], labels[1, tree[1]])
+
+    force = d.efc.force.numpy()
+    force[:, :6] = [1, 2, 3, 4, 5, 6]
+    d.efc.force = wp.array(force, dtype=float)
+    d.cfrc_ext.zero_()
+    mjw.rne_postconstraint(m, d)
+    cfrc = d.cfrc_ext.numpy()
+    self.assertGreater(np.linalg.norm(cfrc[0, body[1]]), 0)
+    self.assertEqual(np.linalg.norm(cfrc[0, body[2]]), 0)
+    self.assertEqual(np.linalg.norm(cfrc[1, body[1]]), 0)
+    self.assertGreater(np.linalg.norm(cfrc[1, body[2]]), 0)
+
 
 if __name__ == "__main__":
   absltest.main()

@@ -582,8 +582,8 @@ def _wake_equality_kernel(
   geom_bodyid: wp.array[int],
   site_bodyid: wp.array[int],
   eq_type: wp.array[int],
-  eq_obj1id: wp.array[int],
-  eq_obj2id: wp.array[int],
+  eq_obj1id: wp.array2d[int],
+  eq_obj2id: wp.array2d[int],
   eq_objtype: wp.array[int],
   tendon_adr: wp.array[int],
   tendon_num: wp.array[int],
@@ -601,8 +601,8 @@ def _wake_equality_kernel(
     return
 
   eqtype = eq_type[eqid]
-  id1 = eq_obj1id[eqid]
-  id2 = eq_obj2id[eqid]
+  id1 = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
+  id2 = eq_obj2id[worldid % eq_obj2id.shape[0], eqid]
 
   if eqtype == EqType.CONNECT or eqtype == EqType.WELD or eqtype == EqType.JOINT:
     tree1 = int(-1)

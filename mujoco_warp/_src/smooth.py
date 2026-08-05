@@ -1572,8 +1572,8 @@ def _cfrc_ext_equality(
   body_rootid: wp.array[int],
   site_bodyid: wp.array[int],
   site_pos: wp.array2d[wp.vec3],
-  eq_obj1id: wp.array[int],
-  eq_obj2id: wp.array[int],
+  eq_obj1id: wp.array2d[int],
+  eq_obj2id: wp.array2d[int],
   eq_objtype: wp.array[int],
   eq_data: wp.array2d[vec11],
   # Data in:
@@ -1615,8 +1615,8 @@ def _cfrc_ext_equality(
   eq_data_ = eq_data[worldid % eq_data.shape[0], id]
   body_semantic = eq_objtype[id] == ObjType.BODY
 
-  obj1 = eq_obj1id[id]
-  obj2 = eq_obj2id[id]
+  obj1 = eq_obj1id[worldid % eq_obj1id.shape[0], id]
+  obj2 = eq_obj2id[worldid % eq_obj2id.shape[0], id]
 
   if body_semantic:
     bodyid1 = obj1
