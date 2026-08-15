@@ -1536,138 +1536,152 @@ def _cfrc_ext(
     cfrc_ext_out[worldid, bodyid] = support.transform_force(xfrc_applied, subtree_com - xipos)
 
 
-@wp.kernel
-def _count_equality_constraints(
-  # Model:
-  eq_type: wp.array[int],
-  # Data in:
-  ne_in: wp.array[int],
-  efc_type_in: wp.array2d[int],
-  efc_id_in: wp.array2d[int],
-  # Out:
-  ne_connect_out: wp.array[int],
-  ne_weld_out: wp.array[int],
-):
-  """Counts connect and weld equality constraints from efc data."""
-  worldid, efcid = wp.tid()
+@cache_kernel
+def _equality_wrench(filter_eq: bool, body_com: bool):
+  @wp.kernel
+  def kernel(
+    # Model:
+    body_rootid: wp.array[int],
+    site_bodyid: wp.array[int],
+    site_pos: wp.array2d[wp.vec3],
+    eq_obj1id: wp.array2d[int],
+    eq_obj2id: wp.array2d[int],
+    eq_objtype: wp.array[int],
+    eq_type: wp.array[int],
+    eq_data: wp.array2d[vec11],
+    selected: wp.array[bool],
+    # Data in:
+    xpos_in: wp.array2d[wp.vec3],
+    xmat_in: wp.array2d[wp.mat33],
+    xipos_in: wp.array2d[wp.vec3],
+    subtree_com_in: wp.array2d[wp.vec3],
+    efc_id_in: wp.array2d[int],
+    efc_force_in: wp.array2d[float],
+    ne_in: wp.array[int],
+    # Data out:
+    cfrc_ext_out: wp.array2d[wp.spatial_vector],
+  ):
+    worldid, efcid = wp.tid()
+    if efcid >= ne_in[worldid]:
+      return
 
-  # Only process rows within the equality constraint range
-  if efcid >= ne_in[worldid]:
-    return
+    id = efc_id_in[worldid, efcid]
+    if efcid > 0 and efc_id_in[worldid, efcid - 1] == id:
+      return
+    if wp.static(filter_eq):
+      if not selected[id]:
+        return
 
-  # Get the equality constraint ID and its type
-  eq_id = efc_id_in[worldid, efcid]
-  eq_constraint_type = eq_type[eq_id]
-
-  # Count by type (each connect has 3 rows, each weld has 6 rows)
-  if eq_constraint_type == EqType.CONNECT:
-    wp.atomic_add(ne_connect_out, worldid, 1)
-  elif eq_constraint_type == EqType.WELD:
-    wp.atomic_add(ne_weld_out, worldid, 1)
-
-
-@wp.kernel
-def _cfrc_ext_equality(
-  # Model:
-  body_rootid: wp.array[int],
-  site_bodyid: wp.array[int],
-  site_pos: wp.array2d[wp.vec3],
-  eq_obj1id: wp.array2d[int],
-  eq_obj2id: wp.array2d[int],
-  eq_objtype: wp.array[int],
-  eq_data: wp.array2d[vec11],
-  # Data in:
-  xpos_in: wp.array2d[wp.vec3],
-  xmat_in: wp.array2d[wp.mat33],
-  subtree_com_in: wp.array2d[wp.vec3],
-  efc_id_in: wp.array2d[int],
-  efc_force_in: wp.array2d[float],
-  # In:
-  ne_connect_in: wp.array[int],
-  ne_weld_in: wp.array[int],
-  # Data out:
-  cfrc_ext_out: wp.array2d[wp.spatial_vector],
-):
-  worldid, eqid = wp.tid()
-
-  ne_connect = ne_connect_in[worldid]
-  ne_weld = ne_weld_in[worldid]
-  num_connect = ne_connect // 3
-
-  if eqid >= num_connect + ne_weld // 6:
-    return
-
-  is_connect = eqid < num_connect
-  if is_connect:
-    efcid = 3 * eqid
-    cfrc_torque = wp.vec3(0.0, 0.0, 0.0)  # no torque from connect
-  else:
-    efcid = 6 * eqid - ne_connect
-    cfrc_torque = wp.vec3(efc_force_in[worldid, efcid + 3], efc_force_in[worldid, efcid + 4], efc_force_in[worldid, efcid + 5])
-
-  cfrc_force = wp.vec3(
-    efc_force_in[worldid, efcid + 0],
-    efc_force_in[worldid, efcid + 1],
-    efc_force_in[worldid, efcid + 2],
-  )
-
-  id = efc_id_in[worldid, efcid]
-  eq_data_ = eq_data[worldid % eq_data.shape[0], id]
-  body_semantic = eq_objtype[id] == ObjType.BODY
-
-  obj1 = eq_obj1id[worldid % eq_obj1id.shape[0], id]
-  obj2 = eq_obj2id[worldid % eq_obj2id.shape[0], id]
-
-  if body_semantic:
-    bodyid1 = obj1
-    bodyid2 = obj2
-  else:
-    bodyid1 = site_bodyid[obj1]
-    bodyid2 = site_bodyid[obj2]
-
-  # body 1
-  if bodyid1:
-    if body_semantic:
-      if is_connect:
-        offset = wp.vec3(eq_data_[0], eq_data_[1], eq_data_[2])
-      else:
-        offset = wp.vec3(eq_data_[3], eq_data_[4], eq_data_[5])
+    is_connect = eq_type[id] == EqType.CONNECT
+    if not is_connect and eq_type[id] != EqType.WELD:
+      return
+    if is_connect:
+      cfrc_torque = wp.vec3(0.0, 0.0, 0.0)  # no torque from connect
     else:
-      offset = site_pos[worldid % site_pos.shape[0], obj1]
+      cfrc_torque = wp.vec3(efc_force_in[worldid, efcid + 3], efc_force_in[worldid, efcid + 4], efc_force_in[worldid, efcid + 5])
 
-    # transform point on body1: local -> global
-    pos = xmat_in[worldid, bodyid1] @ offset + xpos_in[worldid, bodyid1]
+    cfrc_force = wp.vec3(
+      efc_force_in[worldid, efcid + 0],
+      efc_force_in[worldid, efcid + 1],
+      efc_force_in[worldid, efcid + 2],
+    )
 
-    # subtree CoM-based torque_force vector
-    newpos = subtree_com_in[worldid, body_rootid[bodyid1]]
+    eq_data_ = eq_data[worldid % eq_data.shape[0], id]
+    body_semantic = eq_objtype[id] == ObjType.BODY
 
-    dif = newpos - pos
-    cfrc_com = wp.spatial_vector(cfrc_torque - wp.cross(dif, cfrc_force), cfrc_force)
+    obj1 = eq_obj1id[worldid % eq_obj1id.shape[0], id]
+    obj2 = eq_obj2id[worldid % eq_obj2id.shape[0], id]
 
-    # apply (opposite for body 1)
-    wp.atomic_add(cfrc_ext_out[worldid], bodyid1, cfrc_com)
-
-  # body 2
-  if bodyid2:
     if body_semantic:
-      if is_connect:
-        offset = wp.vec3(eq_data_[3], eq_data_[4], eq_data_[5])
-      else:
-        offset = wp.vec3(eq_data_[0], eq_data_[1], eq_data_[2])
+      bodyid1 = obj1
+      bodyid2 = obj2
     else:
-      offset = site_pos[worldid % site_pos.shape[0], obj2]
+      bodyid1 = site_bodyid[obj1]
+      bodyid2 = site_bodyid[obj2]
 
-    # transform point on body2: local -> global
-    pos = xmat_in[worldid, bodyid2] @ offset + xpos_in[worldid, bodyid2]
+    # body 1
+    if bodyid1:
+      if body_semantic:
+        if is_connect:
+          offset = wp.vec3(eq_data_[0], eq_data_[1], eq_data_[2])
+        else:
+          offset = wp.vec3(eq_data_[3], eq_data_[4], eq_data_[5])
+      else:
+        offset = site_pos[worldid % site_pos.shape[0], obj1]
 
-    # subtree CoM-based torque_force vector
-    newpos = subtree_com_in[worldid, body_rootid[bodyid2]]
+      # transform point on body1: local -> global
+      pos = xmat_in[worldid, bodyid1] @ offset + xpos_in[worldid, bodyid1]
 
-    dif = newpos - pos
-    cfrc_com = wp.spatial_vector(cfrc_torque - wp.cross(dif, cfrc_force), cfrc_force)
+      if wp.static(body_com):
+        newpos = xipos_in[worldid, bodyid1]
+      else:
+        newpos = subtree_com_in[worldid, body_rootid[bodyid1]]
 
-    # apply
-    wp.atomic_sub(cfrc_ext_out[worldid], bodyid2, cfrc_com)
+      dif = newpos - pos
+      cfrc_com = wp.spatial_vector(cfrc_torque - wp.cross(dif, cfrc_force), cfrc_force)
+
+      # apply (opposite for body 1)
+      wp.atomic_add(cfrc_ext_out[worldid], bodyid1, cfrc_com)
+
+    # body 2
+    if bodyid2:
+      if body_semantic:
+        if is_connect:
+          offset = wp.vec3(eq_data_[3], eq_data_[4], eq_data_[5])
+        else:
+          offset = wp.vec3(eq_data_[0], eq_data_[1], eq_data_[2])
+      else:
+        offset = site_pos[worldid % site_pos.shape[0], obj2]
+
+      # transform point on body2: local -> global
+      pos = xmat_in[worldid, bodyid2] @ offset + xpos_in[worldid, bodyid2]
+
+      if wp.static(body_com):
+        newpos = xipos_in[worldid, bodyid2]
+      else:
+        newpos = subtree_com_in[worldid, body_rootid[bodyid2]]
+
+      dif = newpos - pos
+      cfrc_com = wp.spatial_vector(cfrc_torque - wp.cross(dif, cfrc_force), cfrc_force)
+
+      # apply
+      wp.atomic_sub(cfrc_ext_out[worldid], bodyid2, cfrc_com)
+
+  return kernel
+
+
+@event_scope
+def equality_wrench(m: Model, d: Data, selected: wp.array, out: wp.array):
+  """Accumulates selected equality reactions as body wrenches.
+
+  Torques are measured about each body's center of mass. ``selected`` has one
+  boolean per model equality and ``out`` has shape ``(nworld, nbody)``.
+  """
+  out.zero_()
+  if m.neq:
+    wp.launch(
+      _equality_wrench(True, True),
+      dim=(d.nworld, d.njmax),
+      inputs=[
+        m.body_rootid,
+        m.site_bodyid,
+        m.site_pos,
+        m.eq_obj1id,
+        m.eq_obj2id,
+        m.eq_objtype,
+        m.eq_type,
+        m.eq_data,
+        selected,
+        d.xpos,
+        d.xmat,
+        d.xipos,
+        d.subtree_com,
+        d.efc.id,
+        d.efc.force,
+        d.ne,
+      ],
+      outputs=[out],
+    )
 
 
 @wp.func
@@ -1755,20 +1769,9 @@ def rne_postconstraint(m: Model, d: Data):
 
   # Equality constraint forces - only if model has equality constraints
   if m.neq > 0:
-    # Allocate inline counters and count from efc data
-    ne_connect = wp.zeros((d.nworld,), dtype=int)
-    ne_weld = wp.zeros((d.nworld,), dtype=int)
-
     wp.launch(
-      _count_equality_constraints,
-      dim=(d.nworld, d.njmax),  # TODO(team): launch over max equality constraints
-      inputs=[m.eq_type, d.ne, d.efc.type, d.efc.id],
-      outputs=[ne_connect, ne_weld],
-    )
-
-    wp.launch(
-      _cfrc_ext_equality,
-      dim=(d.nworld, m.neq),
+      _equality_wrench(False, False),
+      dim=(d.nworld, d.njmax),
       inputs=[
         m.body_rootid,
         m.site_bodyid,
@@ -1776,14 +1779,16 @@ def rne_postconstraint(m: Model, d: Data):
         m.eq_obj1id,
         m.eq_obj2id,
         m.eq_objtype,
+        m.eq_type,
         m.eq_data,
+        m.eq_active0,
         d.xpos,
         d.xmat,
+        d.xipos,
         d.subtree_com,
         d.efc.id,
         d.efc.force,
-        ne_connect,
-        ne_weld,
+        d.ne,
       ],
       outputs=[d.cfrc_ext],
     )

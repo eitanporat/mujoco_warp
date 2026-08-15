@@ -81,6 +81,7 @@ from mujoco_warp._src.smooth import camlight as camlight
 from mujoco_warp._src.smooth import com_pos as com_pos
 from mujoco_warp._src.smooth import com_vel as com_vel
 from mujoco_warp._src.smooth import crb as crb
+from mujoco_warp._src.smooth import equality_wrench
 from mujoco_warp._src.smooth import factor_m as factor_m
 from mujoco_warp._src.smooth import flex as flex
 from mujoco_warp._src.smooth import kinematics as kinematics

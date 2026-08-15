@@ -543,6 +543,14 @@ class ConstraintTest(parameterized.TestCase):
     self.assertEqual(np.linalg.norm(cfrc[1, body[1]]), 0)
     self.assertGreater(np.linalg.norm(cfrc[1, body[2]]), 0)
 
+    wrench = wp.zeros((2, m.nbody), dtype=wp.spatial_vector)
+    mjw.equality_wrench(m, d, wp.array([True], dtype=wp.bool), wrench)
+    wrench = wrench.numpy()
+    self.assertGreater(np.linalg.norm(wrench[0, body[1]]), 0)
+    self.assertEqual(np.linalg.norm(wrench[0, body[2]]), 0)
+    self.assertEqual(np.linalg.norm(wrench[1, body[1]]), 0)
+    self.assertGreater(np.linalg.norm(wrench[1, body[2]]), 0)
+
 
 if __name__ == "__main__":
   absltest.main()
