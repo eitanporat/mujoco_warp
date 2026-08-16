@@ -429,6 +429,7 @@ def _sap_broadphase(
   ngeom_gap: int,
   enable_sleep: bool = False,
   incremental: bool = False,
+  dynamic_filter: bool = False,
 ):
   @wp.kernel(module="unique", enable_backward=False, grid_stride=False)
   def kernel(
@@ -436,6 +437,7 @@ def _sap_broadphase(
     ngeom: int,
     geom_type: wp.array[int],
     geom_bodyid: wp.array[int],
+    body_collision_group: wp.array2d[int],
     geom_aabb: wp.array3d[wp.vec3],
     geom_rbound: wp.array2d[float],
     geom_margin: wp.array2d[float],
@@ -491,9 +493,16 @@ def _sap_broadphase(
       if pairid[0] < -1 and pairid[1] < 0:
         continue
 
-      if wp.static(enable_sleep):
+      if wp.static(enable_sleep or dynamic_filter):
         b1 = geom_bodyid[geom1]
         b2 = geom_bodyid[geom2]
+
+      if wp.static(dynamic_filter):
+        group = body_collision_group[worldid, b1]
+        if group >= 0 and group == body_collision_group[worldid, b2]:
+          continue
+
+      if wp.static(enable_sleep):
         s1 = body_awake_in[worldid, b1]
         s2 = body_awake_in[worldid, b2]
         if s1 == SleepState.ASLEEP and s2 == SleepState.ASLEEP:
@@ -656,12 +665,14 @@ def sap_broadphase(
       m.geom_gap.shape[0],
       enable_sleep,
       incremental,
+      m.callback.collision_group is not None,
     ),
     dim=nsweep,
     inputs=[
       m.ngeom,
       m.geom_type,
       m.geom_bodyid,
+      m.callback.collision_group if m.callback.collision_group is not None else d.body_awake,
       m.geom_aabb,
       m.geom_rbound,
       m.geom_margin,
@@ -690,12 +701,14 @@ def _nxn_broadphase(
   ngeom_gap: int,
   enable_sleep: bool = False,
   incremental: bool = False,
+  dynamic_filter: bool = False,
 ):
   @wp.kernel(module="unique", enable_backward=False, grid_stride=False)
   def kernel(
     # Model:
     geom_type: wp.array[int],
     geom_bodyid: wp.array[int],
+    body_collision_group: wp.array2d[int],
     geom_aabb: wp.array3d[wp.vec3],
     geom_rbound: wp.array2d[float],
     geom_margin: wp.array2d[float],
@@ -722,9 +735,16 @@ def _nxn_broadphase(
     geom1 = geom[0]
     geom2 = geom[1]
 
-    if wp.static(enable_sleep):
+    if wp.static(enable_sleep or dynamic_filter):
       b1 = geom_bodyid[geom1]
       b2 = geom_bodyid[geom2]
+
+    if wp.static(dynamic_filter):
+      group = body_collision_group[worldid, b1]
+      if group >= 0 and group == body_collision_group[worldid, b2]:
+        return
+
+    if wp.static(enable_sleep):
       s1 = body_awake_in[worldid, b1]
       s2 = body_awake_in[worldid, b2]
       if s1 == SleepState.ASLEEP and s2 == SleepState.ASLEEP:
@@ -832,11 +852,13 @@ def nxn_broadphase(
         m.geom_gap.shape[0],
         enable_sleep,
         incremental,
+        m.callback.collision_group is not None,
       ),
       dim=(d.nworld, m.nxn_geom_pair_filtered.shape[0]),
       inputs=[
         m.geom_type,
         m.geom_bodyid,
+        m.callback.collision_group if m.callback.collision_group is not None else d.body_awake,
         m.geom_aabb,
         m.geom_rbound,
         m.geom_margin,
