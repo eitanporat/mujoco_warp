@@ -35,8 +35,8 @@ def _tree_edges(
   geom_bodyid: wp.array[int],
   site_bodyid: wp.array[int],
   eq_type: wp.array[int],
-  eq_obj1id: wp.array[int],
-  eq_obj2id: wp.array[int],
+  eq_obj1id: wp.array2d[int],
+  eq_obj2id: wp.array2d[int],
   eq_objtype: wp.array[int],
   is_sparse: bool,
   # Data in:
@@ -71,8 +71,8 @@ def _tree_edges(
     eq_t = eq_type[efc_id]
 
     if eq_t == EqType.CONNECT or eq_t == EqType.WELD:
-      b1 = eq_obj1id[efc_id]
-      b2 = eq_obj2id[efc_id]
+      b1 = eq_obj1id[worldid % eq_obj1id.shape[0], efc_id]
+      b2 = eq_obj2id[worldid % eq_obj2id.shape[0], efc_id]
 
       # site semantics
       if eq_objtype[efc_id] == ObjType.SITE:
@@ -491,8 +491,8 @@ def _compute_efc_tree(
   geom_bodyid: wp.array[int],
   site_bodyid: wp.array[int],
   eq_type: wp.array[int],
-  eq_obj1id: wp.array[int],
-  eq_obj2id: wp.array[int],
+  eq_obj1id: wp.array2d[int],
+  eq_obj2id: wp.array2d[int],
   eq_objtype: wp.array[int],
   is_sparse: bool,
   # Data in:
@@ -525,8 +525,8 @@ def _compute_efc_tree(
     eq_t = eq_type[efc_id]
 
     if eq_t == EqType.CONNECT or eq_t == EqType.WELD:
-      b1 = eq_obj1id[efc_id]
-      b2 = eq_obj2id[efc_id]
+      b1 = eq_obj1id[worldid % eq_obj1id.shape[0], efc_id]
+      b2 = eq_obj2id[worldid % eq_obj2id.shape[0], efc_id]
 
       if eq_objtype[efc_id] == ObjType.SITE:
         b1 = site_bodyid[b1]

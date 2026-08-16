@@ -1236,6 +1236,38 @@ class IOTest(parameterized.TestCase):
     _assert_eq(m.body_subtreemass.numpy()[0], mjm.body_subtreemass, "body_subtreemass")
     _assert_eq(m.dof_invweight0.numpy()[0], mjm.dof_invweight0, "dof_invweight0")
 
+  def test_set_const_world_batched_equality_endpoints(self):
+    """Weld reference data follows each world's body pair."""
+    mjm, _, m, d = test_data.fixture(
+      xml="""
+      <mujoco>
+        <option gravity="0 0 0"><flag contact="disable"/></option>
+        <worldbody>
+          <body name="b1" pos="0 0 0"><freejoint/><geom size=".1"/></body>
+          <body name="b2" pos="1 0 0"><freejoint/><geom size=".1"/></body>
+          <body name="b3" pos="2 0 0"><freejoint/><geom size=".1"/></body>
+        </worldbody>
+        <equality><weld body1="b1" body2="b2"/></equality>
+      </mujoco>
+      """,
+      nworld=2,
+    )
+    body = [mujoco.mj_name2id(mjm, mujoco.mjtObj.mjOBJ_BODY, name) for name in ("b1", "b2", "b3")]
+    obj1 = np.tile(m.eq_obj1id.numpy(), (2, 1))
+    obj2 = np.tile(m.eq_obj2id.numpy(), (2, 1))
+    obj1[:, 0] = body[0]
+    obj2[:, 0] = body[1:]
+    data = np.tile(m.eq_data.numpy(), (2, 1, 1))
+    data[:, 0, 3:10] = 0
+    m.eq_obj1id = wp.array(obj1, dtype=int)
+    m.eq_obj2id = wp.array(obj2, dtype=int)
+    m.eq_data = wp.array(data, dtype=m.eq_data.dtype)
+
+    mjwarp.set_const_0(m, d)
+
+    eq_data = m.eq_data.numpy()
+    _assert_eq(eq_data[:, 0, 3], [1, 2], "world-batched weld anchor")
+
   def test_set_const_eq_data_connect(self):
     """Test set_const recomputes eq_data for connect constraints."""
     mjm, mjd, m, d = test_data.fixture(

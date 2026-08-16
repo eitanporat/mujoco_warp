@@ -2825,8 +2825,8 @@ def _copy_tendon_length0(
 def _compute_eq_data0(
   # Model:
   eq_type: wp.array[int],
-  eq_obj1id: wp.array[int],
-  eq_obj2id: wp.array[int],
+  eq_obj1id: wp.array2d[int],
+  eq_obj2id: wp.array2d[int],
   eq_objtype: wp.array[int],
   # Data in:
   xpos_in: wp.array2d[wp.vec3],
@@ -2848,8 +2848,8 @@ def _compute_eq_data0(
 
   if eqtype == int(types.EqType.CONNECT.value):
     if objtype == int(types.ObjType.BODY.value):
-      obj1id = eq_obj1id[eqid]
-      obj2id = eq_obj2id[eqid]
+      obj1id = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
+      obj2id = eq_obj2id[worldid % eq_obj2id.shape[0], eqid]
 
       # data[0:3] = anchor in body1 local frame; map to global frame
       anchor1 = wp.vec3(data[0], data[1], data[2])
@@ -2876,8 +2876,8 @@ def _compute_eq_data0(
         data[9] = quat[3]
         eq_data_out[eq_data_id, eqid] = data
       else:
-        obj1id = eq_obj1id[eqid]
-        obj2id = eq_obj2id[eqid]
+        obj1id = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
+        obj2id = eq_obj2id[worldid % eq_obj2id.shape[0], eqid]
 
         # data[0:3] = anchor in body2 local frame; map to global frame
         anchor2 = wp.vec3(data[0], data[1], data[2])
