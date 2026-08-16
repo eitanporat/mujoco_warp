@@ -562,6 +562,7 @@ class ConstraintTest(parameterized.TestCase):
 
     self.assertGreater(mjd.nefc, 0)
     _assert_efc_eq(mjm, m, d, mjd, mjd.nefc, "surfacevel", m.nv)
+
   @parameterized.parameters(mujoco.mjtJacobian.mjJAC_DENSE, mujoco.mjtJacobian.mjJAC_SPARSE)
   def test_world_batched_equality_endpoints(self, jacobian):
     xml = """
@@ -578,10 +579,31 @@ class ConstraintTest(parameterized.TestCase):
     body = [mujoco.mj_name2id(mjm, mujoco.mjtObj.mjOBJ_BODY, name) for name in ("a", "b", "c")]
     obj1 = np.tile(m.eq_obj1id.numpy(), (2, 1))
     obj2 = np.tile(m.eq_obj2id.numpy(), (2, 1))
+    eq_data = np.tile(m.eq_data.numpy(), (2, 1, 1))
     obj1[:, 0] = body[0]
     obj2[:, 0] = body[1:]
-    m.eq_obj1id = wp.array(obj1, dtype=int)
-    m.eq_obj2id = wp.array(obj2, dtype=int)
+    m.eq_obj1id = wp.zeros((2, 1), dtype=int)
+    m.eq_obj2id = wp.zeros((2, 1), dtype=int)
+    m.eq_data = wp.zeros((2, 1), dtype=m.eq_data.dtype)
+    wp.launch(
+      mjw.update_equality,
+      dim=(2, 1),
+      inputs=[
+        wp.array([True, True]),
+        wp.array([0], dtype=int),
+        wp.array([[True], [True]]),
+        wp.array(obj1, dtype=int),
+        wp.array(obj2, dtype=int),
+        wp.array(eq_data, dtype=m.eq_data.dtype),
+        m.eq_obj1id,
+        m.eq_obj2id,
+        m.eq_data,
+        d.eq_active,
+      ],
+    )
+    np.testing.assert_array_equal(m.eq_obj1id.numpy(), obj1)
+    np.testing.assert_array_equal(m.eq_obj2id.numpy(), obj2)
+    np.testing.assert_array_equal(m.eq_data.numpy(), eq_data)
 
     mjw.make_constraint(m, d)
     np.testing.assert_array_equal(d.nefc.numpy(), [6, 6])
@@ -621,6 +643,14 @@ class ConstraintTest(parameterized.TestCase):
     self.assertEqual(np.linalg.norm(cfrc[0, body[2]]), 0)
     self.assertEqual(np.linalg.norm(cfrc[1, body[1]]), 0)
     self.assertGreater(np.linalg.norm(cfrc[1, body[2]]), 0)
+
+    wrench = wp.zeros((2, m.nbody), dtype=wp.spatial_vector)
+    mjw.equality_wrench(m, d, wp.array([True], dtype=wp.bool), wrench)
+    wrench = wrench.numpy()
+    self.assertGreater(np.linalg.norm(wrench[0, body[1]]), 0)
+    self.assertEqual(np.linalg.norm(wrench[0, body[2]]), 0)
+    self.assertEqual(np.linalg.norm(wrench[1, body[1]]), 0)
+    self.assertGreater(np.linalg.norm(wrench[1, body[2]]), 0)
 
 
 if __name__ == "__main__":
