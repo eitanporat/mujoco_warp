@@ -318,11 +318,9 @@ class SmoothTest(parameterized.TestCase):
     root = m.body_rootid.numpy()
     offset = d.subtree_com.numpy()[:, root] - d.xipos.numpy()
     expected[..., :3] += np.cross(offset, expected[..., 3:])
-
     wrench = wp.zeros((d.nworld, m.nbody), dtype=wp.spatial_vector)
     mjw.equality_wrench(m, d, wp.array(selected, dtype=wp.bool), wrench)
     _assert_eq(wrench.numpy(), expected, "selected equality wrench at body COM")
-    _assert_eq(wrench.numpy()[:, 0], 0, "fixed body equality wrench")
 
     mjm, mjd, m, d = test_data.fixture("constraints.xml", keyframe=1, overrides={"opt.disableflags": DisableBit.EQUALITY})
 

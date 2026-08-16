@@ -1568,10 +1568,8 @@ def _equality_wrench(filter_eq: bool, body_com: bool):
     id = efc_id_in[worldid, efcid]
     if efcid > 0 and efc_id_in[worldid, efcid - 1] == id:
       return
-    if wp.static(filter_eq):
-      if not selected[id]:
-        return
-
+    if wp.static(filter_eq) and not selected[id]:
+      return
     is_connect = eq_type[id] == EqType.CONNECT
     if not is_connect and eq_type[id] != EqType.WELD:
       return
@@ -1654,11 +1652,7 @@ def _equality_wrench(filter_eq: bool, body_com: bool):
 
 @event_scope
 def equality_wrench(m: Model, d: Data, selected: wp.array, out: wp.array):
-  """Accumulates selected equality reactions as body wrenches.
-
-  Torques are measured about each body's center of mass. ``selected`` has one
-  boolean per model equality and ``out`` has shape ``(nworld, nbody)``.
-  """
+  """Writes selected equality reactions about each body's center of mass."""
   out.zero_()
   if m.neq:
     wp.launch(
