@@ -173,8 +173,8 @@ def _equality_connect(is_sparse: bool, newton: bool):
     dof_jntid: wp.array[int],
     dof_parentid: wp.array[int],
     site_bodyid: wp.array[int],
-    eq_obj1id: wp.array[int],
-    eq_obj2id: wp.array[int],
+    eq_obj1id: wp.array2d[int],
+    eq_obj2id: wp.array2d[int],
     eq_objtype: wp.array[int],
     eq_solref: wp.array2d[wp.vec2],
     eq_solimp: wp.array2d[vec5],
@@ -241,8 +241,8 @@ def _equality_connect(is_sparse: bool, newton: bool):
     anchor1 = wp.vec3f(data[0], data[1], data[2])
     anchor2 = wp.vec3f(data[3], data[4], data[5])
 
-    obj1id = eq_obj1id[eqid]
-    obj2id = eq_obj2id[eqid]
+    obj1id = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
+    obj2id = eq_obj2id[worldid % eq_obj2id.shape[0], eqid]
 
     if nsite > 0 and eq_objtype[eqid] == types.ObjType.SITE:
       body1 = site_bodyid[obj1id]
@@ -508,8 +508,8 @@ def _equality_joint(is_sparse: bool, newton: bool):
     jnt_qposadr: wp.array[int],
     jnt_dofadr: wp.array[int],
     dof_invweight0: wp.array2d[float],
-    eq_obj1id: wp.array[int],
-    eq_obj2id: wp.array[int],
+    eq_obj1id: wp.array2d[int],
+    eq_obj2id: wp.array2d[int],
     eq_solref: wp.array2d[wp.vec2],
     eq_solimp: wp.array2d[vec5],
     eq_data: wp.array2d[vec11],
@@ -558,8 +558,8 @@ def _equality_joint(is_sparse: bool, newton: bool):
       efc_jtdaj_adr_out[worldid, jgid] = efcid
       efc_jtdaj_nrow_out[worldid, jgid] = 1
 
-    jntid_1 = eq_obj1id[eqid]
-    jntid_2 = eq_obj2id[eqid]
+    jntid_1 = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
+    jntid_2 = eq_obj2id[worldid % eq_obj2id.shape[0], eqid]
     data = eq_data[worldid % eq_data.shape[0], eqid]
     dofadr1 = jnt_dofadr[jntid_1]
     qposadr1 = jnt_qposadr[jntid_1]
@@ -646,8 +646,8 @@ def _equality_tendon(is_sparse: bool, newton: bool):
     nv: int,
     opt_timestep: wp.array[float],
     opt_disableflags: int,
-    eq_obj1id: wp.array[int],
-    eq_obj2id: wp.array[int],
+    eq_obj1id: wp.array2d[int],
+    eq_obj2id: wp.array2d[int],
     eq_solref: wp.array2d[wp.vec2],
     eq_solimp: wp.array2d[vec5],
     eq_data: wp.array2d[vec11],
@@ -702,8 +702,8 @@ def _equality_tendon(is_sparse: bool, newton: bool):
       efc_jtdaj_adr_out[worldid, jgid] = efcid
       efc_jtdaj_nrow_out[worldid, jgid] = 1
 
-    obj1id = eq_obj1id[eqid]
-    obj2id = eq_obj2id[eqid]
+    obj1id = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
+    obj2id = eq_obj2id[worldid % eq_obj2id.shape[0], eqid]
 
     data = eq_data[worldid % eq_data.shape[0], eqid]
     solref = eq_solref[worldid % eq_solref.shape[0], eqid]
@@ -843,7 +843,7 @@ def _equality_flex(is_sparse: bool, newton: bool):
     flexedge_J_rownnz: wp.array[int],
     flexedge_J_rowadr: wp.array[int],
     flexedge_J_colind: wp.array[int],
-    eq_obj1id: wp.array[int],
+    eq_obj1id: wp.array2d[int],
     eq_solref: wp.array2d[wp.vec2],
     eq_solimp: wp.array2d[vec5],
     eq_flex_adr: wp.array[int],
@@ -881,7 +881,7 @@ def _equality_flex(is_sparse: bool, newton: bool):
     if not eq_active_in[worldid, eqid]:
       return
 
-    flexid = eq_obj1id[eqid]
+    flexid = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
 
     # skip edge-based equality for interpolated (trilinear/quadratic) flex
     if flex_interp[flexid] != 0:
@@ -984,8 +984,8 @@ def _equality_weld(is_sparse: bool, newton: bool):
     dof_parentid: wp.array[int],
     site_bodyid: wp.array[int],
     site_quat: wp.array2d[wp.quat],
-    eq_obj1id: wp.array[int],
-    eq_obj2id: wp.array[int],
+    eq_obj1id: wp.array2d[int],
+    eq_obj2id: wp.array2d[int],
     eq_objtype: wp.array[int],
     eq_solref: wp.array2d[wp.vec2],
     eq_solimp: wp.array2d[vec5],
@@ -1053,8 +1053,8 @@ def _equality_weld(is_sparse: bool, newton: bool):
 
     is_site = eq_objtype[eqid] == types.ObjType.SITE and nsite > 0
 
-    obj1id = eq_obj1id[eqid]
-    obj2id = eq_obj2id[eqid]
+    obj1id = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
+    obj2id = eq_obj2id[worldid % eq_obj2id.shape[0], eqid]
 
     data = eq_data[worldid % eq_data.shape[0], eqid]
     anchor1 = wp.vec3(data[0], data[1], data[2])
@@ -1463,7 +1463,7 @@ def _equality_flexstrain(is_sparse: bool, newton: bool):
     flex_node0: wp.array[wp.vec3],
     flex_stiffness: wp.array[float],
     flex_centered: wp.array[bool],
-    eq_obj1id: wp.array[int],
+    eq_obj1id: wp.array2d[int],
     eq_solref: wp.array2d[wp.vec2],
     eq_solimp: wp.array2d[vec5],
     eq_data: wp.array2d[vec11],
@@ -1510,7 +1510,7 @@ def _equality_flexstrain(is_sparse: bool, newton: bool):
     if not eq_active_in[worldid, eqid]:
       return
 
-    f = eq_obj1id[eqid]
+    f = eq_obj1id[worldid % eq_obj1id.shape[0], eqid]
     order = flex_interp[f]
     if order == 0:
       return

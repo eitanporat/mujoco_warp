@@ -233,6 +233,46 @@ class SleepTest(parameterized.TestCase):
     for w in range(nworld):
       self.assertEqual(d.tree_awake.numpy()[w, 1], 1, f"b2 in world {w} should have woken up due to weld constraint")
 
+  def test_world_batched_equality_waking(self):
+    """Each world wakes the body bound to its equality endpoint."""
+    mjm, _, m, d = test_data.fixture(
+      xml="""
+      <mujoco>
+        <option gravity="0 0 0"><flag sleep="enable" island="enable"/></option>
+        <worldbody>
+          <body name="b1"><freejoint/><geom size=".1" contype="0" conaffinity="0"/></body>
+          <body name="b2"><freejoint/><geom size=".1" contype="0" conaffinity="0"/></body>
+          <body name="b3"><freejoint/><geom size=".1" contype="0" conaffinity="0"/></body>
+        </worldbody>
+        <equality><weld body1="b1" body2="b2"/></equality>
+      </mujoco>
+      """,
+      nworld=2,
+    )
+    body = [mujoco.mj_name2id(mjm, mujoco.mjtObj.mjOBJ_BODY, name) for name in ("b1", "b2", "b3")]
+    obj1 = np.tile(m.eq_obj1id.numpy(), (2, 1))
+    obj2 = np.tile(m.eq_obj2id.numpy(), (2, 1))
+    obj1[:, 0] = body[0]
+    obj2[:, 0] = body[1:]
+    m.eq_obj1id = wp.array(obj1, dtype=int)
+    m.eq_obj2id = wp.array(obj2, dtype=int)
+
+    tree_asleep = d.tree_asleep.numpy()
+    tree_asleep[:, 1] = 1
+    tree_asleep[:, 2] = 2
+    d.tree_asleep = wp.array(tree_asleep, dtype=int)
+    sleep.update_sleep(m, d)
+    qvel = d.qvel.numpy()
+    qvel[:, 0] = 2.0
+    d.qvel = wp.array(qvel, dtype=float)
+    mjwarp.step(m, d)
+
+    awake = d.tree_awake.numpy()
+    self.assertEqual(awake[0, 1], 1)
+    self.assertEqual(awake[0, 2], 0)
+    self.assertEqual(awake[1, 1], 0)
+    self.assertEqual(awake[1, 2], 1)
+
   @parameterized.parameters(1, 2)
   def test_waking_unaffected_by_sleeping(self, nworld):
     """Verify that sleeping trees do not affect the physical rollout trajectories of awake trees."""
