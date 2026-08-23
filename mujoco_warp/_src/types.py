@@ -123,11 +123,13 @@ class BroadphaseType(enum.IntEnum):
      NXN: Broad phase checking all pairs
      SAP_TILE: Sweep and prune broad phase using tile sort
      SAP_SEGMENTED: Sweep and prune broad phase using segment sort
+     SAP_BODY: Sweep bodies, then test geometry pairs only for overlapping bodies
   """
 
   NXN = 0
   SAP_TILE = 1
   SAP_SEGMENTED = 2
+  SAP_BODY = 3
 
 
 class BroadphaseFilter(enum.IntFlag):
@@ -2126,6 +2128,7 @@ class Data:
     qLDiagInv: reciprocal diagonal for compact and sparse blocks (nworld, nv)
     tree_awake: is tree awake; 0: asleep; 1: awake              (nworld, ntree)
     body_awake: body sleep state (SleepState)                   (nworld, nbody)
+    body_collision_enabled: body participates in collision     (nworld, nbody)
     body_awake_ind: indices of awake/static bodies              (nworld, nbody)
     dof_awake_ind: indices of awake dofs                        (nworld, nv)
     flexedge_velocity: flex edge velocities                     (nworld, nflexedge)
@@ -2274,6 +2277,7 @@ class Data:
   qLDiagInv: array("nworld", "nv", float)
   tree_awake: array("nworld", "ntree", int)
   body_awake: array("nworld", "nbody", int)
+  body_collision_enabled: array("nworld", "nbody", bool)
   body_awake_ind: array("nworld", "nbody", int)
   dof_awake_ind: array("nworld", "nv", int)
   flexedge_velocity: array("nworld", "nflexedge", float)

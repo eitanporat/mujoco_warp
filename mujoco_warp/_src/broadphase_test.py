@@ -34,6 +34,8 @@ def broadphase_caller(m, d):
   d.ncollision.zero_()
   if m.opt.broadphase == BroadphaseType.NXN:
     collision_driver.nxn_broadphase(m, d, ctx)
+  elif m.opt.broadphase == BroadphaseType.SAP_BODY:
+    collision_driver.body_sap_broadphase(m, d, ctx)
   else:
     collision_driver.sap_broadphase(m, d, ctx)
   return ctx
@@ -232,6 +234,26 @@ class BroadphaseTest(parameterized.TestCase):
 
     ctx = broadphase_caller(m, d)
     self.assertEqual(d.ncollision.numpy()[0], expected_collisions)
+
+  @parameterized.parameters(list(BroadphaseType))
+  def test_body_collision_enabled(self, broadphase):
+    xml = """
+      <mujoco>
+        <worldbody>
+          <body><freejoint/><geom type="sphere" size="0.1"/></body>
+          <body><freejoint/><geom type="sphere" size="0.1"/></body>
+        </worldbody>
+      </mujoco>
+    """
+    _, _, m, d = test_data.fixture(xml=xml)
+    m.opt.broadphase = broadphase
+
+    self.assertEqual(broadphase_caller(m, d).collision_pair.numpy()[0].tolist(), [0, 1])
+    enabled = d.body_collision_enabled.numpy()
+    enabled[0, 1] = False
+    d.body_collision_enabled = wp.array(enabled, dtype=bool)
+    broadphase_caller(m, d)
+    self.assertEqual(d.ncollision.numpy()[0], 0)
 
   def test_broadphase_filter(self):
     plane = BroadphaseFilter.PLANE

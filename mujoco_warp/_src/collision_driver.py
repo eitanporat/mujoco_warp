@@ -377,11 +377,13 @@ def _sap_project(opt_broadphase: int):
   def sap_project(
     # Model:
     ngeom: int,
+    geom_bodyid: wp.array[int],
     geom_rbound: wp.array2d[float],
     geom_margin: wp.array2d[float],
     geom_gap: wp.array2d[float],
     # Data in:
     geom_xpos_in: wp.array2d[wp.vec3],
+    body_collision_enabled_in: wp.array2d[bool],
     nworld_in: int,
     # In:
     direction_in: wp.vec3,
@@ -393,6 +395,12 @@ def _sap_project(opt_broadphase: int):
   ):
     worldid, geomid = wp.tid()
 
+    sort_index_out[worldid, geomid] = geomid
+    if not body_collision_enabled_in[worldid, geom_bodyid[geomid]]:
+      projection_lower_out[worldid, geomid] = MJ_MAXVAL
+      projection_upper_out[worldid, geomid] = -MJ_MAXVAL
+      return
+
     xpos = geom_xpos_in[worldid, geomid]
     rbound = geom_rbound[worldid % geom_rbound.shape[0], geomid]
 
@@ -403,7 +411,6 @@ def _sap_project(opt_broadphase: int):
     radius = rbound + geom_margin[worldid % geom_margin.shape[0], geomid] + geom_gap[worldid % geom_gap.shape[0], geomid]
     center = wp.dot(direction_in, xpos)
 
-    sort_index_out[worldid, geomid] = geomid
     if not wp.isnan(center):
       projection_lower_out[worldid, geomid] = center - radius
       projection_upper_out[worldid, geomid] = center + radius
@@ -445,6 +452,7 @@ def _sap_broadphase(
     geom_xpos_in: wp.array2d[wp.vec3],
     geom_xmat_in: wp.array2d[wp.mat33],
     body_awake_in: wp.array2d[int],
+    body_collision_enabled_in: wp.array2d[bool],
     nworld_in: int,
     naconmax_in: int,
     # In:
@@ -491,9 +499,12 @@ def _sap_broadphase(
       if pairid[0] < -1 and pairid[1] < 0:
         continue
 
+      b1 = geom_bodyid[geom1]
+      b2 = geom_bodyid[geom2]
+      if not body_collision_enabled_in[worldid, b1] or not body_collision_enabled_in[worldid, b2]:
+        continue
+
       if wp.static(enable_sleep):
-        b1 = geom_bodyid[geom1]
-        b2 = geom_bodyid[geom2]
         s1 = body_awake_in[worldid, b1]
         s2 = body_awake_in[worldid, b2]
         if s1 == SleepState.ASLEEP and s2 == SleepState.ASLEEP:
@@ -563,6 +574,333 @@ def _segmented_sort(tile_size: int):
   return segmented_sort
 
 
+@wp.kernel
+def _body_sap_project(
+  # Model:
+  body_geomnum: wp.array[int],
+  body_geomadr: wp.array[int],
+  geom_rbound: wp.array2d[float],
+  geom_margin: wp.array2d[float],
+  geom_gap: wp.array2d[float],
+  # Data in:
+  geom_xpos_in: wp.array2d[wp.vec3],
+  body_collision_enabled_in: wp.array2d[bool],
+  # In:
+  direction_in: wp.vec3,
+  # Out:
+  projection_lower_out: wp.array2d[float],
+  projection_upper_out: wp.array2d[float],
+  sort_index_out: wp.array2d[int],
+):
+  worldid, bodyid = wp.tid()
+  sort_index_out[worldid, bodyid] = bodyid
+
+  if not body_collision_enabled_in[worldid, bodyid] or body_geomnum[bodyid] == 0:
+    projection_lower_out[worldid, bodyid] = MJ_MAXVAL
+    projection_upper_out[worldid, bodyid] = -MJ_MAXVAL
+    return
+
+  lower = float(MJ_MAXVAL)
+  upper = float(-MJ_MAXVAL)
+  geomadr = body_geomadr[bodyid]
+  for offset in range(body_geomnum[bodyid]):
+    geomid = geomadr + offset
+    rbound = geom_rbound[worldid % geom_rbound.shape[0], geomid]
+    if rbound == 0.0:
+      rbound = MJ_MAXVAL
+    radius = rbound + geom_margin[worldid % geom_margin.shape[0], geomid] + geom_gap[worldid % geom_gap.shape[0], geomid]
+    center = wp.dot(direction_in, geom_xpos_in[worldid, geomid])
+    if not wp.isnan(center):
+      lower = wp.min(lower, center - radius)
+      upper = wp.max(upper, center + radius)
+
+  projection_lower_out[worldid, bodyid] = lower
+  projection_upper_out[worldid, bodyid] = upper
+
+
+def _body_pair_enabled(enable_sleep: bool, incremental: bool):
+  @wp.func
+  def func(
+    # Data in:
+    body_awake_in: wp.array2d[int],
+    body_collision_enabled_in: wp.array2d[bool],
+    # In:
+    worldid: int,
+    body1: int,
+    body2: int,
+    body_awake_prev: wp.array2d[int],
+  ) -> bool:
+    if not body_collision_enabled_in[worldid, body1] or not body_collision_enabled_in[worldid, body2]:
+      return False
+
+    if wp.static(enable_sleep):
+      state1 = body_awake_in[worldid, body1]
+      state2 = body_awake_in[worldid, body2]
+      skipped = (
+        (state1 == SleepState.ASLEEP and state2 == SleepState.ASLEEP)
+        or (state1 == SleepState.ASLEEP and state2 == SleepState.STATIC)
+        or (state2 == SleepState.ASLEEP and state1 == SleepState.STATIC)
+      )
+      if skipped:
+        return False
+
+      if wp.static(incremental):
+        previous1 = body_awake_prev[worldid, body1]
+        previous2 = body_awake_prev[worldid, body2]
+        previously_skipped = (
+          (previous1 == SleepState.ASLEEP and previous2 == SleepState.ASLEEP)
+          or (previous1 == SleepState.ASLEEP and previous2 == SleepState.STATIC)
+          or (previous2 == SleepState.ASLEEP and previous1 == SleepState.STATIC)
+        )
+        if not previously_skipped:
+          return False
+
+    return True
+
+  return func
+
+
+@cache_kernel
+def _body_sap_work(enable_sleep: bool, incremental: bool):
+  @wp.kernel(module="unique", enable_backward=False)
+  def kernel(
+    # Model:
+    body_geomnum: wp.array[int],
+    # Data in:
+    body_awake_in: wp.array2d[int],
+    body_collision_enabled_in: wp.array2d[bool],
+    # In:
+    sort_index_in: wp.array2d[int],
+    range_in: wp.array2d[int],
+    body_awake_prev_in: wp.array2d[int],
+    # Out:
+    work_out: wp.array2d[int],
+  ):
+    worldid, sortedid = wp.tid()
+    body1 = sort_index_in[worldid, sortedid]
+    work = int(0)
+    for offset in range(range_in[worldid, sortedid]):
+      body2 = sort_index_in[worldid, sortedid + offset + 1]
+      if wp.static(_body_pair_enabled(enable_sleep, incremental))(
+        body_awake_in,
+        body_collision_enabled_in,
+        worldid,
+        body1,
+        body2,
+        body_awake_prev_in,
+      ):
+        work += body_geomnum[body1] * body_geomnum[body2]
+    work_out[worldid, sortedid] = work
+
+  return kernel
+
+
+@cache_kernel
+def _body_sap_broadphase(
+  opt_broadphase_filter: int,
+  ngeom_aabb: int,
+  ngeom_rbound: int,
+  ngeom_margin: int,
+  ngeom_gap: int,
+  enable_sleep: bool,
+  incremental: bool,
+):
+  @wp.kernel(module="unique", enable_backward=False)
+  def kernel(
+    # Model:
+    nbody: int,
+    ngeom: int,
+    body_geomnum: wp.array[int],
+    body_geomadr: wp.array[int],
+    geom_type: wp.array[int],
+    geom_aabb: wp.array3d[wp.vec3],
+    geom_rbound: wp.array2d[float],
+    geom_margin: wp.array2d[float],
+    geom_gap: wp.array2d[float],
+    nxn_pairid: wp.array[wp.vec2i],
+    # Data in:
+    geom_xpos_in: wp.array2d[wp.vec3],
+    geom_xmat_in: wp.array2d[wp.mat33],
+    body_awake_in: wp.array2d[int],
+    body_collision_enabled_in: wp.array2d[bool],
+    nworld_in: int,
+    naconmax_in: int,
+    # In:
+    sort_index_in: wp.array2d[int],
+    range_in: wp.array2d[int],
+    cumulative_work_in: wp.array[int],
+    nsweep_in: int,
+    body_awake_prev_in: wp.array2d[int],
+    # Data out:
+    ncollision_out: wp.array[int],
+    # Out:
+    collision_pair_out: wp.array[wp.vec2i],
+    collision_pairid_out: wp.array[wp.vec2i],
+    collision_worldid_out: wp.array[int],
+  ):
+    workid = wp.tid()
+    total_slots = nworld_in * nbody
+    total_work = cumulative_work_in[total_slots - 1]
+
+    while workid < total_work:
+      flat_sortedid = sap_binary_search(cumulative_work_in, workid, 0, total_slots)
+      local_workid = workid
+      if flat_sortedid > 0:
+        local_workid -= cumulative_work_in[flat_sortedid - 1]
+
+      worldid = flat_sortedid // nbody
+      sortedid = flat_sortedid % nbody
+      body1 = sort_index_in[worldid, sortedid]
+      body2 = int(-1)
+      for offset in range(range_in[worldid, sortedid]):
+        candidate = sort_index_in[worldid, sortedid + offset + 1]
+        if wp.static(_body_pair_enabled(enable_sleep, incremental))(
+          body_awake_in,
+          body_collision_enabled_in,
+          worldid,
+          body1,
+          candidate,
+          body_awake_prev_in,
+        ):
+          pair_work = body_geomnum[body1] * body_geomnum[candidate]
+          if local_workid < pair_work:
+            body2 = candidate
+            break
+          local_workid -= pair_work
+
+      if body2 >= 0:
+        geomnum2 = body_geomnum[body2]
+        geom1 = body_geomadr[body1] + local_workid // geomnum2
+        geom2 = body_geomadr[body2] + local_workid % geomnum2
+        if geom2 < geom1:
+          idx = upper_tri_index(ngeom, geom2, geom1)
+        else:
+          idx = upper_tri_index(ngeom, geom1, geom2)
+        pairid = nxn_pairid[idx]
+        if pairid[0] >= -1 or pairid[1] >= 0:
+          if (
+            wp.static(_broadphase_filter(opt_broadphase_filter, ngeom_aabb, ngeom_rbound, ngeom_margin, ngeom_gap))(
+              geom_aabb,
+              geom_rbound,
+              geom_margin,
+              geom_gap,
+              geom_xpos_in,
+              geom_xmat_in,
+              geom1,
+              geom2,
+              worldid,
+            )
+            or pairid[1] >= 0
+          ):
+            _add_geom_pair(
+              geom_type,
+              nxn_pairid,
+              naconmax_in,
+              geom1,
+              geom2,
+              worldid,
+              idx,
+              ncollision_out,
+              collision_pair_out,
+              collision_pairid_out,
+              collision_worldid_out,
+            )
+
+      workid += nsweep_in
+
+  return kernel
+
+
+@event_scope
+def body_sap_broadphase(m: Model, d: Data, ctx: CollisionContext, awake_prev: Optional[wp.array] = None):
+  """Sweep body bounds and test geometry pairs only within overlapping body pairs."""
+  incremental = awake_prev is not None
+  awake_prev_in = awake_prev if awake_prev is not None else d.body_awake
+  enable_sleep = bool(m.opt.enableflags & EnableBit.SLEEP)
+  direction = wp.normalize(wp.vec3(0.5935, 0.7790, 0.1235))
+
+  projection_lower = wp.empty((d.nworld, m.nbody), dtype=float)
+  projection_upper = wp.empty((d.nworld, m.nbody), dtype=float)
+  sort_index = wp.empty((d.nworld, m.nbody), dtype=int)
+  range_ = wp.empty((d.nworld, m.nbody), dtype=int)
+  work = wp.empty((d.nworld, m.nbody), dtype=int)
+  cumulative_work = wp.empty((d.nworld, m.nbody), dtype=int)
+
+  wp.launch(
+    _body_sap_project,
+    dim=(d.nworld, m.nbody),
+    inputs=[
+      m.body_geomnum,
+      m.body_geomadr,
+      m.geom_rbound,
+      m.geom_margin,
+      m.geom_gap,
+      d.geom_xpos,
+      d.body_collision_enabled,
+      direction,
+    ],
+    outputs=[projection_lower, projection_upper, sort_index],
+  )
+  wp.launch_tiled(
+    _segmented_sort(m.nbody),
+    dim=d.nworld,
+    inputs=[projection_lower, sort_index],
+    outputs=[projection_lower, sort_index],
+    block_dim=m.block_dim.segmented_sort,
+  )
+  wp.launch(
+    sap_range,
+    dim=(d.nworld, m.nbody),
+    inputs=[m.nbody, projection_lower, projection_upper, sort_index],
+    outputs=[range_],
+  )
+  wp.launch(
+    _body_sap_work(enable_sleep, incremental),
+    dim=(d.nworld, m.nbody),
+    inputs=[m.body_geomnum, d.body_awake, d.body_collision_enabled, sort_index, range_, awake_prev_in],
+    outputs=[work],
+  )
+  wp.utils.array_scan(work.reshape(-1), cumulative_work.reshape(-1), True)
+
+  nsweep = 5 * d.nworld * m.nbody
+  wp.launch(
+    _body_sap_broadphase(
+      m.opt.broadphase_filter,
+      m.geom_aabb.shape[0],
+      m.geom_rbound.shape[0],
+      m.geom_margin.shape[0],
+      m.geom_gap.shape[0],
+      enable_sleep,
+      incremental,
+    ),
+    dim=nsweep,
+    inputs=[
+      m.nbody,
+      m.ngeom,
+      m.body_geomnum,
+      m.body_geomadr,
+      m.geom_type,
+      m.geom_aabb,
+      m.geom_rbound,
+      m.geom_margin,
+      m.geom_gap,
+      m.nxn_pairid,
+      d.geom_xpos,
+      d.geom_xmat,
+      d.body_awake,
+      d.body_collision_enabled,
+      d.nworld,
+      d.naconmax,
+      sort_index,
+      range_,
+      cumulative_work.reshape(-1),
+      nsweep,
+      awake_prev_in,
+    ],
+    outputs=[d.ncollision, ctx.collision_pair, ctx.collision_pairid, ctx.collision_worldid],
+  )
+
+
 @event_scope
 def sap_broadphase(
   m: Model,
@@ -612,7 +950,17 @@ def sap_broadphase(
   wp.launch(
     kernel=_sap_project(m.opt.broadphase),
     dim=(d.nworld, m.ngeom),
-    inputs=[m.ngeom, m.geom_rbound, m.geom_margin, m.geom_gap, d.geom_xpos, d.nworld, direction],
+    inputs=[
+      m.ngeom,
+      m.geom_bodyid,
+      m.geom_rbound,
+      m.geom_margin,
+      m.geom_gap,
+      d.geom_xpos,
+      d.body_collision_enabled,
+      d.nworld,
+      direction,
+    ],
     outputs=[
       projection_lower.reshape((-1, m.ngeom)),
       projection_upper,
@@ -670,6 +1018,7 @@ def sap_broadphase(
       d.geom_xpos,
       d.geom_xmat,
       d.body_awake,
+      d.body_collision_enabled,
       d.nworld,
       d.naconmax,
       sort_index.reshape((-1, m.ngeom)),
@@ -706,6 +1055,7 @@ def _nxn_broadphase(
     geom_xpos_in: wp.array2d[wp.vec3],
     geom_xmat_in: wp.array2d[wp.mat33],
     body_awake_in: wp.array2d[int],
+    body_collision_enabled_in: wp.array2d[bool],
     naconmax_in: int,
     # In:
     body_awake_prev_in: wp.array2d[int],
@@ -722,9 +1072,12 @@ def _nxn_broadphase(
     geom1 = geom[0]
     geom2 = geom[1]
 
+    b1 = geom_bodyid[geom1]
+    b2 = geom_bodyid[geom2]
+    if not body_collision_enabled_in[worldid, b1] or not body_collision_enabled_in[worldid, b2]:
+      return
+
     if wp.static(enable_sleep):
-      b1 = geom_bodyid[geom1]
-      b2 = geom_bodyid[geom2]
       s1 = body_awake_in[worldid, b1]
       s2 = body_awake_in[worldid, b2]
       if s1 == SleepState.ASLEEP and s2 == SleepState.ASLEEP:
@@ -846,6 +1199,7 @@ def nxn_broadphase(
         d.geom_xpos,
         d.geom_xmat,
         d.body_awake,
+        d.body_collision_enabled,
         d.naconmax,
         awake_prev_in,
       ],
@@ -927,6 +1281,8 @@ def collision(
 
   if m.opt.broadphase == BroadphaseType.NXN:
     nxn_broadphase(m, d, ctx, awake_prev)
+  elif m.opt.broadphase == BroadphaseType.SAP_BODY:
+    body_sap_broadphase(m, d, ctx, awake_prev)
   else:
     sap_broadphase(m, d, ctx, awake_prev)
 
