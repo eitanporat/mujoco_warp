@@ -33,6 +33,35 @@ wp.set_module_options({"enable_backward": False})
 
 
 class SleepTest(parameterized.TestCase):
+  def test_disabled_tree_is_excluded_until_reenabled(self):
+    _, _, m, d = test_data.fixture(
+      xml="""
+      <mujoco>
+        <option><flag sleep="enable"/></option>
+        <worldbody>
+          <body pos="0 0 1">
+            <joint type="free"/>
+            <geom type="box" size=".1 .1 .1" mass="1"/>
+          </body>
+        </worldbody>
+      </mujoco>
+      """,
+      nworld=2,
+    )
+    tree = wp.array([[0], [0]], dtype=int)
+    sleep.set_tree_enabled(m, d, tree, wp.array([[False], [True]], dtype=bool))
+
+    np.testing.assert_array_equal(d.tree_awake.numpy()[:, 0], [0, 1])
+    initial_height = d.qpos.numpy()[:, 2].copy()
+    for _ in range(10):
+      mjwarp.step(m, d)
+    height = d.qpos.numpy()[:, 2]
+    self.assertEqual(height[0], initial_height[0])
+    self.assertLess(height[1], initial_height[1])
+
+    sleep.set_tree_enabled(m, d, tree, wp.array([[True], [True]], dtype=bool))
+    np.testing.assert_array_equal(d.tree_awake.numpy()[:, 0], [1, 1])
+
   @parameterized.parameters(1, 2)
   def test_sleep_initiation(self, nworld):
     """Verify that a stationary body on a flat plane goes to sleep."""
