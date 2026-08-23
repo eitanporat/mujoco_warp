@@ -29,6 +29,24 @@ wp.set_module_options({"enable_backward": False, "default_grid_stride": False})
 K_AWAKE_VAL = -(1 + types.MJ_MINAWAKE)
 
 
+@wp.kernel
+def _set_tree_enabled(
+  # In:
+  tree_ids: wp.array2d[int],
+  enabled: wp.array2d[bool],
+  # Data out:
+  tree_asleep_out: wp.array2d[int],
+  tree_enabled_out: wp.array2d[bool],
+):
+  worldid, item = wp.tid()
+  treeid = tree_ids[worldid, item]
+  active = enabled[worldid, item]
+  was_active = tree_enabled_out[worldid, treeid]
+  tree_enabled_out[worldid, treeid] = active
+  if active and not was_active:
+    tree_asleep_out[worldid, treeid] = K_AWAKE_VAL
+
+
 @wp.func
 def _sleep_cycle(tree_asleep: wp.array2d[int], ntree: int, worldid: int, treeid: int) -> int:  # kernel_analyzer: ignore
   if treeid < 0 or treeid >= ntree:
@@ -100,12 +118,13 @@ def _zero_sleep_counters(
 def _update_sleep_trees(
   # Data in:
   tree_asleep_in: wp.array2d[int],
+  tree_enabled_in: wp.array2d[bool],
   # Data out:
   ntree_awake_out: wp.array[int],
   tree_awake_out: wp.array2d[int],
 ):
   worldid, treeid = wp.tid()
-  is_awake = int(tree_asleep_in[worldid, treeid] < 0)
+  is_awake = int(tree_enabled_in[worldid, treeid] and tree_asleep_in[worldid, treeid] < 0)
   tree_awake_out[worldid, treeid] = is_awake
   if is_awake == 1:
     wp.atomic_add(ntree_awake_out, worldid, 1)
@@ -180,7 +199,7 @@ def update_sleep(m: types.Model, d: types.Data, flg_staticawake: int = 0):
   wp.launch(
     _update_sleep_trees,
     dim=(d.nworld, m.ntree),
-    inputs=[d.tree_asleep],
+    inputs=[d.tree_asleep, d.tree_enabled],
     outputs=[d.ntree_awake, d.tree_awake],
   )
 
@@ -215,6 +234,18 @@ def update_sleep(m: types.Model, d: types.Data, flg_staticawake: int = 0):
 
 
 @event_scope
+def set_tree_enabled(m: types.Model, d: types.Data, tree_ids: wp.array2d[int], enabled: wp.array2d[bool]):
+  """Include or exclude solver trees from dynamics, independently per world."""
+  wp.launch(
+    _set_tree_enabled,
+    dim=tree_ids.shape,
+    inputs=[tree_ids, enabled],
+    outputs=[d.tree_asleep, d.tree_enabled],
+  )
+  update_sleep(m, d)
+
+
+@event_scope
 def update_sleep_trees(m: types.Model, d: types.Data):
   """Lightweight update of tree_awake array only, avoiding body/dof kernel launches."""
   wp.launch(
@@ -227,7 +258,7 @@ def update_sleep_trees(m: types.Model, d: types.Data):
   wp.launch(
     _update_sleep_trees,
     dim=(d.nworld, m.ntree),
-    inputs=[d.tree_asleep],
+    inputs=[d.tree_asleep, d.tree_enabled],
     outputs=[d.ntree_awake, d.tree_awake],
   )
 
