@@ -880,7 +880,10 @@ def body_sap_broadphase(m: Model, d: Data, ctx: CollisionContext, awake_prev: Op
   )
   wp.launch(_scan_body_sap_work, dim=d.nworld, inputs=[work], outputs=[cumulative_work])
 
-  nsweep = 5 * m.nbody
+  # Size the persistent work grid from the geometry workload.  Body count alone
+  # underfills compound-body pairs, where one overlap can contain thousands of
+  # geometry tests.
+  nsweep = 2 * m.ngeom
   wp.launch(
     _body_sap_broadphase(
       m.opt.broadphase_filter,
