@@ -723,12 +723,11 @@ def _body_sap_broadphase(
     geom_xmat_in: wp.array2d[wp.mat33],
     body_awake_in: wp.array2d[int],
     body_collision_enabled_in: wp.array2d[bool],
-    nworld_in: int,
     naconmax_in: int,
     # In:
     sort_index_in: wp.array2d[int],
     range_in: wp.array2d[int],
-    cumulative_work_in: wp.array[int],
+    cumulative_work_in: wp.array2d[int],
     nsweep_in: int,
     body_awake_prev_in: wp.array2d[int],
     # Data out:
@@ -738,18 +737,23 @@ def _body_sap_broadphase(
     collision_pairid_out: wp.array[wp.vec2i],
     collision_worldid_out: wp.array[int],
   ):
-    workid = wp.tid()
-    total_slots = nworld_in * nbody
-    total_work = cumulative_work_in[total_slots - 1]
+    worldid, workid = wp.tid()
+    total_work = cumulative_work_in[worldid, nbody - 1]
 
     while workid < total_work:
-      flat_sortedid = sap_binary_search(cumulative_work_in, workid, 0, total_slots)
+      lower = int(0)
+      upper = nbody
+      while lower < upper:
+        middle = (lower + upper) >> 1
+        if cumulative_work_in[worldid, middle] > workid:
+          upper = middle
+        else:
+          lower = middle + 1
+      sortedid = upper
       local_workid = workid
-      if flat_sortedid > 0:
-        local_workid -= cumulative_work_in[flat_sortedid - 1]
+      if sortedid > 0:
+        local_workid -= cumulative_work_in[worldid, sortedid - 1]
 
-      worldid = flat_sortedid // nbody
-      sortedid = flat_sortedid % nbody
       body1 = sort_index_in[worldid, sortedid]
       body2 = int(-1)
       for offset in range(range_in[worldid, sortedid]):
@@ -811,6 +815,20 @@ def _body_sap_broadphase(
   return kernel
 
 
+@wp.kernel
+def _scan_body_sap_work(
+  # In:
+  work_in: wp.array2d[int],
+  # Out:
+  cumulative_work_out: wp.array2d[int],
+):
+  worldid = wp.tid()
+  total = int(0)
+  for bodyid in range(work_in.shape[1]):
+    total += work_in[worldid, bodyid]
+    cumulative_work_out[worldid, bodyid] = total
+
+
 @event_scope
 def body_sap_broadphase(m: Model, d: Data, ctx: CollisionContext, awake_prev: Optional[wp.array] = None):
   """Sweep body bounds and test geometry pairs only within overlapping body pairs."""
@@ -860,9 +878,9 @@ def body_sap_broadphase(m: Model, d: Data, ctx: CollisionContext, awake_prev: Op
     inputs=[m.body_geomnum, d.body_awake, d.body_collision_enabled, sort_index, range_, awake_prev_in],
     outputs=[work],
   )
-  wp.utils.array_scan(work.reshape(-1), cumulative_work.reshape(-1), True)
+  wp.launch(_scan_body_sap_work, dim=d.nworld, inputs=[work], outputs=[cumulative_work])
 
-  nsweep = 5 * d.nworld * m.nbody
+  nsweep = 5 * m.nbody
   wp.launch(
     _body_sap_broadphase(
       m.opt.broadphase_filter,
@@ -873,7 +891,7 @@ def body_sap_broadphase(m: Model, d: Data, ctx: CollisionContext, awake_prev: Op
       enable_sleep,
       incremental,
     ),
-    dim=nsweep,
+    dim=(d.nworld, nsweep),
     inputs=[
       m.nbody,
       m.ngeom,
@@ -889,11 +907,10 @@ def body_sap_broadphase(m: Model, d: Data, ctx: CollisionContext, awake_prev: Op
       d.geom_xmat,
       d.body_awake,
       d.body_collision_enabled,
-      d.nworld,
       d.naconmax,
       sort_index,
       range_,
-      cumulative_work.reshape(-1),
+      cumulative_work,
       nsweep,
       awake_prev_in,
     ],
